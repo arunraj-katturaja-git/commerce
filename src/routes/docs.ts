@@ -1,10 +1,13 @@
 import { Router } from 'express';
+import { getOtpLength } from '../services/auth.js';
 
 const router = Router();
 
 type OpenApiDocument = Record<string, unknown>;
 
 function buildOpenApiSpec(baseUrl: string): OpenApiDocument {
+  const otpExample = '1'.repeat(getOtpLength());
+
   return {
     openapi: '3.1.0',
     info: {
@@ -349,80 +352,126 @@ function buildOpenApiSpec(baseUrl: string): OpenApiDocument {
           },
         },
       },
-      '/api/users/register': {
+      '/api/users/guest-session': {
         post: {
           tags: ['Users'],
-          summary: 'Register user',
-          requestBody: {
-            required: false,
-            content: {
-              'application/json': {
-                schema: {
-                  type: 'object',
-                  additionalProperties: true,
-                },
-              },
-            },
-          },
+          summary: 'Create guest session',
           responses: {
             '201': {
-              description: 'User registration placeholder response',
+              description: 'Guest session created',
               content: {
                 'application/json': {
-                  schema: { $ref: '#/components/schemas/MessageResponse' },
+                  schema: { $ref: '#/components/schemas/GuestSessionResponse' },
                 },
               },
             },
           },
         },
       },
-      '/api/users/login': {
+      '/api/users/request-otp': {
         post: {
           tags: ['Users'],
-          summary: 'Login user',
+          summary: 'Request mobile OTP',
           requestBody: {
-            required: false,
+            required: true,
             content: {
               'application/json': {
-                schema: {
-                  type: 'object',
-                  additionalProperties: true,
-                },
+                schema: { $ref: '#/components/schemas/RequestOtpBody' },
               },
             },
           },
           responses: {
             '200': {
-              description: 'User login placeholder response',
+              description: 'OTP requested',
               content: {
                 'application/json': {
-                  schema: { $ref: '#/components/schemas/MessageResponse' },
+                  schema: { $ref: '#/components/schemas/RequestOtpResponse' },
                 },
               },
+            },
+            '400': {
+              $ref: '#/components/responses/ErrorResponse',
             },
           },
         },
       },
-      '/api/users/{userId}': {
+      '/api/users/verify-otp': {
+        post: {
+          tags: ['Users'],
+          summary: 'Verify OTP and create authenticated session',
+          requestBody: {
+            required: true,
+            content: {
+              'application/json': {
+                schema: { $ref: '#/components/schemas/VerifyOtpBody' },
+              },
+            },
+          },
+          responses: {
+            '200': {
+              description: 'Authenticated session created',
+              content: {
+                'application/json': {
+                  schema: { $ref: '#/components/schemas/AuthSessionResponse' },
+                },
+              },
+            },
+            '400': {
+              $ref: '#/components/responses/ErrorResponse',
+            },
+          },
+        },
+      },
+      '/api/users/session': {
         get: {
           tags: ['Users'],
-          summary: 'Get user by id',
+          summary: 'Get current authenticated session',
           parameters: [
             {
-              name: 'userId',
-              in: 'path',
+              name: 'Authorization',
+              in: 'header',
               required: true,
-              schema: { type: 'string' },
+              schema: { type: 'string', example: 'Bearer session_token_here' },
             },
           ],
           responses: {
             '200': {
-              description: 'User lookup placeholder response',
+              description: 'Current session payload',
               content: {
                 'application/json': {
-                  schema: { $ref: '#/components/schemas/MessageResponse' },
+                  schema: { $ref: '#/components/schemas/AuthSessionResponse' },
                 },
               },
+            },
+            '401': {
+              $ref: '#/components/responses/ErrorResponse',
+            },
+          },
+        },
+      },
+      '/api/users/logout': {
+        post: {
+          tags: ['Users'],
+          summary: 'Logout current session',
+          parameters: [
+            {
+              name: 'Authorization',
+              in: 'header',
+              required: true,
+              schema: { type: 'string', example: 'Bearer session_token_here' },
+            },
+          ],
+          responses: {
+            '200': {
+              description: 'Logout response',
+              content: {
+                'application/json': {
+                  schema: { $ref: '#/components/schemas/LogoutResponse' },
+                },
+              },
+            },
+            '401': {
+              $ref: '#/components/responses/ErrorResponse',
             },
           },
         },
@@ -591,6 +640,103 @@ function buildOpenApiSpec(baseUrl: string): OpenApiDocument {
             message: { type: 'string' },
           },
           required: ['message'],
+        },
+        UserProfile: {
+          type: 'object',
+          properties: {
+            id: { type: 'string', example: '0f1c2d3e-4a5b-6789-0123-456789abcdef' },
+            mobile: { type: 'string', example: '+919876543210' },
+            name: { type: 'string', nullable: true, example: 'Arun Raj' },
+            isActive: { type: 'boolean', example: true },
+            lastLoginAt: { type: 'string', format: 'date-time', nullable: true },
+          },
+          required: ['id', 'mobile', 'isActive'],
+        },
+        GuestSession: {
+          type: 'object',
+          properties: {
+            token: { type: 'string', example: 'guest_token_here' },
+            expiresAt: { type: 'string', format: 'date-time' },
+          },
+          required: ['token', 'expiresAt'],
+        },
+        GuestSessionResponse: {
+          type: 'object',
+          properties: {
+            success: { type: 'boolean', example: true },
+            data: { $ref: '#/components/schemas/GuestSession' },
+          },
+          required: ['success', 'data'],
+        },
+        RequestOtpBody: {
+          type: 'object',
+          properties: {
+            mobile: { type: 'string', example: '9876543210' },
+          },
+          required: ['mobile'],
+        },
+        RequestOtpPayload: {
+          type: 'object',
+          properties: {
+            mobile: { type: 'string', example: '+919876543210' },
+            expiresAt: { type: 'string', format: 'date-time' },
+            otpLength: { type: 'integer', example: getOtpLength() },
+            code: {
+              type: 'string',
+              nullable: true,
+              example: otpExample,
+              description: 'Returned only in non-production environments for mock OTP flow.',
+            },
+          },
+          required: ['mobile', 'expiresAt', 'otpLength'],
+        },
+        RequestOtpResponse: {
+          type: 'object',
+          properties: {
+            success: { type: 'boolean', example: true },
+            data: { $ref: '#/components/schemas/RequestOtpPayload' },
+          },
+          required: ['success', 'data'],
+        },
+        VerifyOtpBody: {
+          type: 'object',
+          properties: {
+            mobile: { type: 'string', example: '9876543210' },
+            code: { type: 'string', example: otpExample },
+            guestToken: { type: 'string', nullable: true, example: 'guest_token_here' },
+          },
+          required: ['mobile', 'code'],
+        },
+        AuthSession: {
+          type: 'object',
+          properties: {
+            sessionToken: { type: 'string', example: 'session_token_here' },
+            expiresAt: { type: 'string', format: 'date-time' },
+            user: { $ref: '#/components/schemas/UserProfile' },
+          },
+          required: ['sessionToken', 'expiresAt', 'user'],
+        },
+        AuthSessionResponse: {
+          type: 'object',
+          properties: {
+            success: { type: 'boolean', example: true },
+            data: { $ref: '#/components/schemas/AuthSession' },
+          },
+          required: ['success', 'data'],
+        },
+        LogoutResponse: {
+          type: 'object',
+          properties: {
+            success: { type: 'boolean', example: true },
+            data: {
+              type: 'object',
+              properties: {
+                loggedOut: { type: 'boolean', example: true },
+              },
+              required: ['loggedOut'],
+            },
+          },
+          required: ['success', 'data'],
         },
         ProductVariant: {
           type: 'object',
